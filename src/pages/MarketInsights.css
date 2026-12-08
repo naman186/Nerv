@@ -330,3 +330,13 @@
     font-size: 9px;
   }
 }
+
+.market-actions { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin: 12px 0 20px; font-size:13px; color:#667268; }
+.market-button { display:inline-flex; align-items:center; justify-content:center; gap:8px; border:1px solid #dfe7dd; border-radius:9px; padding:10px 14px; background:#edf4eb; color:#355c3c; font:inherit; cursor:pointer; }
+.market-button:disabled { opacity:.5; cursor:not-allowed; }
+.market-filters { grid-template-columns:repeat(3,minmax(0,1fr)); margin-bottom:18px; }
+.market-table td small { display:block; margin-top:4px; color:#788279; }
+.market-table { min-width:850px; }
+.market-empty { padding:20px 0; color:#788279; font-size:14px; }
+.market-page .chart-month { font-size:10px; }
+@media(max-width:560px){ .market-filters {grid-template-columns:1fr;} }

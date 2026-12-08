@@ -1,7 +1,10 @@
 
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Sprout,
+  Brain,
+  LoaderCircle,
+  ShieldAlert,
   LayoutDashboard,
   MapPin,
   Mountain,
@@ -17,6 +20,7 @@ import {
 } from "lucide-react";
 
 import "./Dashboard.css";
+import { getCrops, getSoils, getRecommendations } from "../api";
 import MarketInsights from "./MarketInsights";
 
 const steps = [
@@ -43,100 +47,38 @@ const initialForm = {
   farmingGoal: "Balanced growth and profit",
 };
 
-const recommendations = [
-  {
-    name: "Wheat",
-    season: "Rabi",
-    yield: "18–22 quintals/acre",
-    investment: "₹18,000–₹24,000",
-    profit: "₹12,000–₹20,000",
-    reason: "A suitable option to evaluate for the Rabi season.",
-    score: "92%",
-    duration: "110–130 days",
-    soil: "Loamy and well-drained soil",
-    water: "Moderate irrigation",
-    revenue: "₹30,000–₹44,000 per acre",
-    overview:
-      "Wheat is an important Rabi cereal crop. It generally performs best in cool growing conditions and well-drained soil.",
-  },
-  {
-    name: "Mustard",
-    season: "Rabi",
-    yield: "7–10 quintals/acre",
-    investment: "₹12,000–₹17,000",
-    profit: "₹10,000–₹18,000",
-    reason: "An alternative crop worth comparing for profitability.",
-    score: "87%",
-    duration: "110–140 days",
-    soil: "Loamy or sandy loam soil",
-    water: "Low to moderate water requirement",
-    revenue: "₹22,000–₹35,000 per acre",
-    overview:
-      "Mustard is an oilseed crop commonly grown in the Rabi season. It can be considered where water availability is limited.",
-  },
-  {
-    name: "Chickpea",
-    season: "Rabi",
-    yield: "5–8 quintals/acre",
-    investment: "₹10,000–₹15,000",
-    profit: "₹9,000–₹16,000",
-    reason: "A pulse crop to consider based on soil suitability.",
-    score: "83%",
-    duration: "90–120 days",
-    soil: "Well-drained loamy soil",
-    water: "Low water requirement",
-    revenue: "₹19,000–₹31,000 per acre",
-    overview:
-      "Chickpea, also known as gram, is a pulse crop grown during the Rabi season. It is relatively suited to lower-water conditions.",
-  },
-];
+const financialNotice = "Financial scenarios use government-reported wholesale reference prices and unvalidated yield and cultivation cost assumptions. Yield is per acre; recommendation costs, revenue and margins are for the entire farm. Margin excludes additional expenses and is not net profit or a harvest-price forecast. Consult local agricultural experts before making decisions.";
 
-const soilTypes = [
-  {
-    name: "Black Soil",
-    description:
-      "Clay-rich soil that can retain substantial moisture.",
-    crops: "Cotton, soybean and some cereals",
-    water: "Good moisture retention",
-  },
-  {
-    name: "Alluvial Soil",
-    description:
-      "Soil formed by deposits carried by rivers. Its properties vary by location.",
-    crops: "Wheat, rice and sugarcane",
-    water: "Varies with texture and drainage",
-  },
-  {
-    name: "Red Soil",
-    description:
-      "Often iron-rich soil that may need careful nutrient management.",
-    crops: "Millets, pulses and groundnut",
-    water: "Often lower moisture retention",
-  },
-  {
-    name: "Sandy Soil",
-    description:
-      "Coarse soil with relatively quick drainage.",
-    crops: "Groundnut and some millets",
-    water: "Drains quickly; irrigation may be frequent",
-  },
-  {
-    name: "Clay Soil",
-    description:
-      "Fine-textured soil that can hold water and nutrients.",
-    crops: "Rice and selected field crops",
-    water: "Can retain substantial moisture",
-  },
-  {
-    name: "Loamy Soil",
-    description:
-      "A balanced mixture of sand, silt and clay.",
-    crops: "Many vegetables, cereals and pulses",
-    water: "Generally balanced drainage and retention",
-  },
-];
+function displayValue(crop, field) {
+  const f = crop.financials;
+  if (field === "marketPrice") return Number.isFinite(f?.pricePerQuintal) ? `₹${f.pricePerQuintal.toLocaleString("en-IN", { maximumFractionDigits: 2 })}/q` : "Unavailable";
+  if (field === "marketLocation") return f?.scope === "district" ? `${f.location || "Local district"} (district)` : f?.scope === "state" ? "Madhya Pradesh (state reference)" : "Unavailable";
+  if (field === "marketDate") return f?.date || "Unavailable";
+  if (field === "marketSource") return f?.source || "Unavailable";
+  const value = crop[field];
+  return typeof value === "string" ? value.replace(/\s*\(demo\)/gi, "").trim() : value ?? "Unavailable";
+}
 
 function Dashboard({ onBack }) {
+  const [analysis, setAnalysis] = useState(null);
+  const aiUsed = analysis?.selectionMethod === "ai" && ["live", "cached"].includes(analysis?.aiStatus);
+  const statusLabel = aiUsed ? (analysis.aiStatus === "cached" ? "Cached AI analysis" : "Live AI analysis") : analysis?.aiStatus === "not-needed" ? "No eligible crops" : "Rule-based results";
+  const [recommendations, setRecommendations] = useState([]);
+  const [cropLibrary, setCropLibrary] = useState([]);
+  const [soilTypes, setSoilTypes] = useState([]);
+  const [libraryError, setLibraryError] = useState("");
+  const [loadingLibrary, setLoadingLibrary] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const pending = useRef(false);
+  useEffect(() => {
+    let active = true;
+    Promise.all([getCrops(), getSoils()]).then(([crops, soils]) => {
+      if (active) { setCropLibrary(crops); setSoilTypes(soils); }
+    }).catch(e => { if (active) setLibraryError(e.message); })
+      .finally(() => { if (active) setLoadingLibrary(false); });
+    return () => { active = false; };
+  }, []);
   const [step, setStep] = useState(0);
   const [form, setForm] = useState(initialForm);
   const [showResults, setShowResults] = useState(false);
@@ -153,14 +95,17 @@ function Dashboard({ onBack }) {
   };
 
   const goToSection = (section) => {
+    if (pending.current) return;
     setActiveSection(section);
     setSelectedCrop(null);
     setShowComparison(false);
     window.scrollTo(0, 0);
   };
 
-  const nextStep = () => {
-    if (step === 0 && (!form.farmerName.trim() || !form.landArea)) {
+  const nextStep = async () => {
+    if (pending.current) return;
+    setSubmitError("");
+    if (step === 0 && (!form.farmerName.trim() || !form.district.trim() || !Number.isFinite(Number(form.landArea)) || Number(form.landArea) <= 0)) {
       alert("Please enter your name and land area.");
       return;
     }
@@ -178,14 +123,28 @@ function Dashboard({ onBack }) {
       return;
     }
 
-    if (step === 3 && !form.budget) {
-      alert("Please enter your farming budget.");
+    if (step === 3 && (!/^\d+$/.test(form.budget) || !Number.isSafeInteger(Number(form.budget)) || Number(form.budget) <= 0)) {
+      alert("Please enter a positive whole-rupee budget.");
       return;
     }
 
     if (step < 3) {
       setStep((current) => current + 1);
     } else {
+      pending.current = true;
+      setSubmitting(true);
+      try {
+        const data = await getRecommendations({ ...form, budget: Number(form.budget) });
+        if (!Array.isArray(data.results)) throw new Error("Invalid recommendation response");
+        setRecommendations(data.results);
+        setAnalysis(data);
+      } catch (e) {
+        setSubmitError(e.message);
+        return;
+      } finally {
+        pending.current = false;
+        setSubmitting(false);
+      }
       setSelectedCrop(null);
       setSelectedForComparison([]);
       setShowComparison(false);
@@ -207,12 +166,13 @@ function Dashboard({ onBack }) {
     <div className="field" key={field}>
       <label>{label}</label>
       <input
+        disabled={submitting}
         type={type}
         value={form[field]}
         onChange={(e) => updateForm(field, e.target.value)}
         placeholder={placeholder}
         min={type === "number" ? "0" : undefined}
-        step={type === "number" ? "any" : undefined}
+        step={field === "budget" ? "1" : type === "number" ? "any" : undefined}
       />
     </div>
   );
@@ -221,6 +181,7 @@ function Dashboard({ onBack }) {
     <div className="field" key={field}>
       <label>{label}</label>
       <select
+        disabled={submitting}
         value={form[field]}
         onChange={(e) => updateForm(field, e.target.value)}
       >
@@ -235,6 +196,7 @@ function Dashboard({ onBack }) {
   );
 
   const openCrop = (crop) => {
+    if (activeSection === "crops") { setSelectedCrop(crop); return; }
     setSelectedCrop(crop);
     setShowComparison(false);
     window.scrollTo(0, 0);
@@ -271,6 +233,9 @@ function Dashboard({ onBack }) {
   };
 
   const startAgain = () => {
+    setAnalysis(null);
+    setRecommendations([]);
+    setSubmitError("");
     setShowResults(false);
     setSelectedCrop(null);
     setSelectedForComparison([]);
@@ -284,11 +249,22 @@ function Dashboard({ onBack }) {
     ["Season", "season"],
     ["Estimated yield", "yield"],
     ["Estimated investment", "investment"],
-    ["Illustrative profit", "profit"],
+    ["Estimated cultivation margin", "profit"],
     ["Growing duration", "duration"],
     ["Soil requirement", "soil"],
     ["Water requirement", "water"],
-    ["Estimated revenue", "revenue"],
+    ["Estimated gross revenue", "revenue"],
+  ];
+
+  const resultComparisonRows = [
+    ["Rank", "rank"],
+    ["AI suitability", "aiSuitability"],
+    ["AI risk level", "riskLevel"],
+    ["Market reference price", "marketPrice"],
+    ["Price reference area", "marketLocation"],
+    ["Observation date", "marketDate"],
+    ["Price source", "marketSource"],
+    ...comparisonRows
   ];
 
   const pageTitle = {
@@ -406,11 +382,20 @@ function Dashboard({ onBack }) {
           </div>
         </header>
 
+        {activeSection !== "market" && loadingLibrary && <p role="status">Loading crop and soil data…</p>}
+        {activeSection !== "market" && libraryError && <p role="alert">Could not load library: {libraryError}. Refresh to retry.</p>}
         {/* MARKET INSIGHTS */}
         {activeSection === "market" && <MarketInsights />}
 
         {/* CROP RECOMMENDATIONS LIBRARY */}
-        {activeSection === "crops" && (
+        {activeSection === "crops" && selectedCrop && (
+          <section className="results-section">
+            <button className="back-button" onClick={() => setSelectedCrop(null)}>Back to crop library</button>
+            <h2>{selectedCrop.name}</h2><p>{selectedCrop.overview}</p>
+            <div className="crop-data">{comparisonRows.map(([label, field]) => <div key={field}><span>{label}</span><strong>{displayValue(selectedCrop, field)}</strong></div>)}</div>
+          </section>
+        )}
+        {activeSection === "crops" && !selectedCrop && (
           <section className="results-section">
             <div className="results-intro">
               <div className="result-success">
@@ -427,7 +412,7 @@ function Dashboard({ onBack }) {
             </div>
 
             <div className="recommendation-grid">
-              {recommendations.map((crop, index) => (
+              {cropLibrary.map((crop, index) => (
                 <article
                   className="crop-card"
                   key={crop.name}
@@ -443,7 +428,7 @@ function Dashboard({ onBack }) {
                 >
                   <div className="crop-card-top">
                     <span className="crop-rank">
-                      OPTION 0{index + 1}
+                      CROP {String(index + 1).padStart(2, "0")}
                     </span>
                     <Leaf size={22} />
                   </div>
@@ -458,7 +443,7 @@ function Dashboard({ onBack }) {
                   <div className="crop-data">
                     <div>
                       <span>Estimated yield</span>
-                      <strong>{crop.yield}</strong>
+                      <strong>{displayValue(crop, "yield")}</strong>
                     </div>
                     <div>
                       <span>Growing duration</span>
@@ -660,14 +645,7 @@ function Dashboard({ onBack }) {
                         "e.g. 5",
                         "number"
                       )}
-                      {selectField("State", "state", [
-                        "Madhya Pradesh",
-                        "Maharashtra",
-                        "Rajasthan",
-                        "Uttar Pradesh",
-                        "Gujarat",
-                        "Punjab",
-                      ])}
+                      {selectField("State", "state", ["Madhya Pradesh"])}
                       {inputField(
                         "District",
                         "district",
@@ -686,14 +664,7 @@ function Dashboard({ onBack }) {
                     </p>
 
                     <div className="form-grid">
-                      {selectField("Soil type *", "soilType", [
-                        "Black soil",
-                        "Alluvial soil",
-                        "Red soil",
-                        "Sandy soil",
-                        "Clay soil",
-                        "Loamy soil",
-                      ])}
+                      {selectField("Soil type *", "soilType", soilTypes.map(soil => soil.name))}
                       {inputField(
                         "Soil pH (optional)",
                         "soilPH",
@@ -722,7 +693,7 @@ function Dashboard({ onBack }) {
 
                     <p className="input-note">
                       Don't know your NPK values? You can leave
-                      them blank for now.
+                      them blank for now. AI may consider pH cautiously. NPK units and interpretation are not validated.
                     </p>
                   </>
                 )}
@@ -779,16 +750,11 @@ function Dashboard({ onBack }) {
                     </p>
 
                     <div className="form-grid">
-                      {selectField(
-                        "Available budget *",
+                      {inputField(
+                        "Total cultivation budget (₹) *",
                         "budget",
-                        [
-                          "Below ₹10,000",
-                          "₹10,000 – ₹25,000",
-                          "₹25,000 – ₹50,000",
-                          "₹50,000 – ₹1,00,000",
-                          "Above ₹1,00,000",
-                        ]
+                        "e.g. 150000",
+                        "number"
                       )}
                       {selectField(
                         "Your farming goal",
@@ -805,10 +771,13 @@ function Dashboard({ onBack }) {
                 )}
               </div>
 
+              {submitting && <div className="ai-loading" role="status"><LoaderCircle className="ai-spinner" size={26} /><div><strong>Analysing your farm</strong><p>Evaluating the crop catalog and preparing recommendations. Local rules are available if AI is unavailable.</p></div></div>}
+              {submitError && <p className="ai-error" role="alert">{submitError}</p>}
               <div className="form-footer">
                 <button
                   className="back-button"
                   onClick={previousStep}
+                  disabled={submitting}
                 >
                   <ArrowLeft size={17} />
                   {step === 0 ? "Back to home" : "Previous"}
@@ -817,8 +786,9 @@ function Dashboard({ onBack }) {
                 <button
                   className="next-button"
                   onClick={nextStep}
+                  disabled={submitting || (step === 1 && loadingLibrary)}
                 >
-                  {step === 3
+                  {submitting ? "Analysing farm…" : step === 3
                     ? "Get recommendations"
                     : "Continue"}
                   <ArrowRight size={17} />
@@ -864,11 +834,11 @@ function Dashboard({ onBack }) {
                     </thead>
 
                     <tbody>
-                      {comparisonRows.map(([label, field]) => (
+                      {resultComparisonRows.map(([label, field]) => (
                         <tr key={field}>
                           <th>{label}</th>
                           {selectedForComparison.map((crop) => (
-                            <td key={crop.name}>{crop[field]}</td>
+                            <td key={crop.name}>{["aiSuitability", "riskLevel", "rank"].includes(field) ? crop[field] ?? "Not assessed" : displayValue(crop, field)}</td>
                           ))}
                         </tr>
                       ))}
@@ -877,9 +847,7 @@ function Dashboard({ onBack }) {
                 </div>
 
                 <p className="results-disclaimer">
-                  All figures are illustrative demonstration
-                  values, not verified local estimates or AI
-                  predictions.
+                  {financialNotice}
                 </p>
               </div>
             ) : selectedCrop ? (
@@ -903,14 +871,20 @@ function Dashboard({ onBack }) {
                   <p>{selectedCrop.overview}</p>
                 </div>
 
+                <div className="ai-assessment">
+                  <strong>{aiUsed ? "AI decision" : "Local rule assessment"}</strong>
+                  <p>{selectedCrop.reason}</p>
+                  <div className="ai-metrics"><span>Rank: {selectedCrop.rank ?? "Unavailable"}</span><span>AI suitability: {selectedCrop.aiSuitability ?? "Not assessed"}</span><span>AI risk: {selectedCrop.riskLevel ?? "Not assessed"}</span></div>
+                </div>
                 <div className="crop-details-grid">
+                  {[["Market reference price", "marketPrice"], ["Price reference area", "marketLocation"], ["Observation date", "marketDate"], ["Price source", "marketSource"]].map(([label, field]) => <div className="crop-detail-box" key={field}><span>{label}</span><strong>{displayValue(selectedCrop, field)}</strong></div>)}
                   <div className="crop-detail-box">
                     <span>Growing duration</span>
                     <strong>{selectedCrop.duration}</strong>
                   </div>
                   <div className="crop-detail-box">
                     <span>Estimated yield</span>
-                    <strong>{selectedCrop.yield}</strong>
+                    <strong>{displayValue(selectedCrop, "yield")}</strong>
                   </div>
                   <div className="crop-detail-box">
                     <span>Soil requirement</span>
@@ -922,22 +896,20 @@ function Dashboard({ onBack }) {
                   </div>
                   <div className="crop-detail-box">
                     <span>Estimated investment</span>
-                    <strong>{selectedCrop.investment}</strong>
+                    <strong>{displayValue(selectedCrop, "investment")}</strong>
                   </div>
                   <div className="crop-detail-box">
-                    <span>Estimated revenue</span>
-                    <strong>{selectedCrop.revenue}</strong>
+                    <span>Estimated gross revenue</span>
+                    <strong>{displayValue(selectedCrop, "revenue")}</strong>
                   </div>
                   <div className="crop-detail-box">
-                    <span>Illustrative profit</span>
-                    <strong>{selectedCrop.profit}</strong>
+                    <span>Estimated cultivation margin</span>
+                    <strong>{displayValue(selectedCrop, "profit")}</strong>
                   </div>
                 </div>
 
                 <p className="results-disclaimer">
-                  All figures are illustrative demonstration
-                  values per acre, not verified local estimates
-                  or AI predictions.
+                  {financialNotice}
                 </p>
               </div>
             ) : (
@@ -948,18 +920,23 @@ function Dashboard({ onBack }) {
                   </div>
                   <div>
                     <span className="section-tag">
-                      YOUR FARM PROFILE IS READY
+                      {aiUsed ? "AI FARM ANALYSIS" : "FARM ANALYSIS"}
                     </span>
                     <h2>
                       Here are your crop options, {form.farmerName}.
                     </h2>
                     <p>
-                      These are illustrative sample
-                      recommendations, not an actual AI prediction.
+                      {aiUsed ? "AI-selected and ranked crop options, within catalog constraints." : "Local rule-based demonstration results; no AI decision was used."}
                     </p>
                   </div>
                 </div>
 
+                <div className="ai-assessment" aria-live="polite">
+                  <div className="ai-assessment-top"><Brain size={24} /><strong>Farm assessment</strong><span className={`ai-status ${aiUsed ? "ai-active" : "ai-local"}`}>{statusLabel}</span></div>
+                  {aiUsed && <small>{analysis.aiProvider || "Groq"} · {analysis.aiModel || "Model not reported"}</small>}
+                  <p>{analysis?.aiSummary || "No overall assessment was returned."}</p>
+                  <small>Based on {cropLibrary.length} catalog entries currently loaded. Demonstration data, not validated agricultural advice.</small>
+                </div>
                 <div className="result-summary">
                   <div>
                     <span>Location</span>
@@ -981,12 +958,13 @@ function Dashboard({ onBack }) {
                   </div>
                 </div>
 
+                <p className="results-disclaimer financial-notice">{financialNotice}</p>
                 <div className="recommendation-title-row">
                   <h3 className="recommendation-heading">
-                    Suggested crops to explore
+                    {aiUsed ? "AI-ranked crop recommendations" : "Suggested crops to explore"}
                   </h3>
                   <span className="comparison-count">
-                    {selectedForComparison.length} of 3 crops selected
+                    {selectedForComparison.length} of {recommendations.length} crops selected
                   </span>
                 </div>
 
@@ -1005,7 +983,8 @@ function Dashboard({ onBack }) {
                   </button>
                 </div>
 
-                <div className="recommendation-grid">
+                <div className="recommendation-grid financial-results">
+                  {recommendations.length === 0 && <div className="ai-empty"><ShieldAlert size={24} /><h3>No crops recommended</h3><p>{analysis?.aiSummary || "No catalog crops were selected for these inputs."} Review your actual farm conditions before trying again.</p></div>}
                   {recommendations.map((crop, index) => {
                     const isSelected = selectedForComparison.some(
                       (item) => item.name === crop.name
@@ -1019,6 +998,7 @@ function Dashboard({ onBack }) {
                         role="button"
                         tabIndex={0}
                         onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return;
                           if (
                             e.key === "Enter" ||
                             e.key === " "
@@ -1030,7 +1010,7 @@ function Dashboard({ onBack }) {
                       >
                         <div className="crop-card-top">
                           <span className="crop-rank">
-                            OPTION 0{index + 1}
+                            {aiUsed ? "AI RANK" : "RULE RANK"} {String(crop.rank ?? index + 1).padStart(2, "0")}
                           </span>
                           <Leaf size={22} />
                         </div>
@@ -1040,22 +1020,29 @@ function Dashboard({ onBack }) {
                           {crop.season} season
                         </span>
                         <p>{crop.reason}</p>
+                        <div className="ai-metrics">
+                          <span>AI suitability: <strong>{crop.aiSuitability ?? "Not assessed"}</strong></span>
+                          <span>AI risk: <strong>{crop.riskLevel ?? "Not assessed"}</strong></span>
+                        </div>
 
                         <div className="crop-data">
                           <div>
                             <span>Estimated yield</span>
-                            <strong>{crop.yield}</strong>
+                            <strong>{displayValue(crop, "yield")}</strong>
                           </div>
                           <div>
                             <span>Estimated investment</span>
-                            <strong>{crop.investment}</strong>
+                            <strong>{displayValue(crop, "investment")}</strong>
                           </div>
-                          <div>
-                            <span>Illustrative profit</span>
-                            <strong>{crop.profit}</strong>
+                          <div><span>Market reference price</span><strong>{displayValue(crop, "marketPrice")}</strong></div>
+                          <div><span>Estimated gross revenue</span><strong>{displayValue(crop, "revenue")}</strong></div>
+                          <div className="margin-row">
+                            <span>Estimated cultivation margin</span>
+                            <strong>{displayValue(crop, "profit")}</strong>
                           </div>
                         </div>
 
+                        <div className="market-reference-note">{crop.financials?.pricePerQuintal != null ? <>{displayValue(crop, "marketLocation")} · {displayValue(crop, "marketDate")}<br />{displayValue(crop, "marketSource")}</> : "No recent market reference available."}</div>
                         <span className="crop-view-details">
                           View crop details
                           <ArrowRight size={15} />
@@ -1079,15 +1066,9 @@ function Dashboard({ onBack }) {
                   })}
                 </div>
 
-                <p className="results-disclaimer">
-                  Estimates are demonstration values only.
-                  Actual crop suitability, yield, costs and
-                  returns depend on local conditions, soil tests,
-                  market prices and farming practices.
-                </p>
-
                 <button
                   className="back-button"
+                  style={{ marginTop: 22 }}
                   onClick={startAgain}
                 >
                   <ArrowLeft size={17} />
