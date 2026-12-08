@@ -1,0 +1,6 @@
+USE `nerv-ai`;
+ALTER TABLE farm ADD COLUMN input_snapshot JSON;
+ALTER TABLE crops ADD COLUMN profile JSON;
+ALTER TABLE soil ADD COLUMN description TEXT, ADD COLUMN suitable_crops TEXT;
+ALTER TABLE mandi_prices ADD COLUMN price_date DATE, ADD COLUMN modal_price DECIMAL(12,2), ADD COLUMN source VARCHAR(100);
+ALTER TABLE recommendations MODIFY request_id VARCHAR(100) NOT NULL, ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
